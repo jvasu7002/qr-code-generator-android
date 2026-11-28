@@ -69,57 +69,128 @@ class _QrGeneratorPageState extends State<QrGeneratorPage> {
     setState(() => _qrData = value);
   }
 
-  Future<Uint8List> _qrImage(String value) async {
-    final painter = QrPainter(
-      data: value,
-      version: QrVersions.auto,
-      gapless: true,
-      color: const Color(0xFF12233F),
-      emptyColor: Colors.white,
+  
+Future<Uint8List> _qrImage(String value) async {
+  const double size = 1024;
+  const double margin = size * 0.15;
+  const double qrSize = size - (margin * 2);
+
+  final painter = QrPainter(
+    data: value,
+    version: QrVersions.auto,
+    errorCorrectionLevel: QrErrorCorrectLevel.Q,
+    gapless: true,
+    eyeStyle: const QrEyeStyle(
+      eyeShape: QrEyeShape.square,
+      color: Color(0xFF000000),
+    ),
+    dataModuleStyle: const QrDataModuleStyle(
+      dataModuleShape: QrDataModuleShape.square,
+      color: Color(0xFF000000),
+    ),
+  );
+
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+
+  // Pure white background
+  canvas.drawColor(Colors.white, ui.BlendMode.src);
+
+  // Reserve white space around the QR code
+  canvas.translate(margin, margin);
+  painter.paint(canvas, const ui.Size(qrSize, qrSize));
+
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(
+    size.toInt(),
+    size.toInt(),
+  );
+
+  try {
+    final data = await image.toByteData(
+      format: ui.ImageByteFormat.png,
     );
-    final data = await painter.toImageData(1024, format: ui.ImageByteFormat.png);
-    painter.dispose();
-    if (data == null) throw StateError('Could not render the QR code.');
+
+    if (data == null) {
+      throw StateError('Could not render QR code.');
+    }
+
     return data.buffer.asUint8List();
+  } finally {
+    image.dispose();
+    picture.dispose();
   }
+}
 
-  Future<void> _save() async {
-    final value = _qrData;
-    if (value == null || _busy) return;
-    setState(() => _busy = true);
-    try {
-      final hasAccess = await Gal.hasAccess(toAlbum: false) ||
-          await Gal.requestAccess(toAlbum: false);
-      if (!hasAccess) {
-        _message('Gallery access was not granted. You can allow it in Android settings.');
-        return;
-      }
-      await Gal.putImageBytes(await _qrImage(value), name: 'qr-code-${DateTime.now().millisecondsSinceEpoch}');
-      _message('QR code saved to your gallery.');
-    } catch (_) {
-      _message('Could not save the QR code. Please try again.');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+
+  
+Future<void> _save() async {
+  final value = _qrData;
+  if (value == null || _busy) return;
+
+  setState(() => _busy = true);
+
+  try {
+    final bytes = await _qrImage(value);
+
+    final hasAccess = await Gal.hasAccess(toAlbum: false) ||
+        await Gal.requestAccess(toAlbum: false);
+
+    if (!hasAccess) {
+      _message('Gallery permission denied. Please allow access.');
+      return;
+    }
+
+    await Gal.putImageBytes(
+      bytes,
+      name: 'qr-code-${DateTime.now().millisecondsSinceEpoch}',
+    );
+
+    _message('QR code saved successfully!');
+  } catch (e, stackTrace) {
+    debugPrint('QR SAVE ERROR: $e');
+    debugPrint('STACK TRACE: $stackTrace');
+
+    _message('Save failed: $e');
+  } finally {
+    if (mounted) {
+      setState(() => _busy = false);
     }
   }
+}
 
-  Future<void> _share() async {
-    final value = _qrData;
-    if (value == null || _busy) return;
-    setState(() => _busy = true);
-    try {
-      final bytes = await _qrImage(value);
-      await SharePlus.instance.share(ShareParams(
-        files: [XFile.fromData(bytes, mimeType: 'image/png', name: 'qr-code.png')],
-        fileNameOverrides: const ['qr-code.png'],
-        subject: 'QR code',
-      ));
-    } catch (_) {
-      _message('Could not share the QR code. Please try again.');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+
+ 
+Future<void> _share() async {
+  final value = _qrData;
+
+  if (value == null || _busy) return;
+
+  setState(() => _busy = true);
+
+  try {
+    final bytes = await _qrImage(value);
+
+    await Share.shareXFiles(
+      [
+        XFile.fromData(
+          bytes,
+          mimeType: 'image/png',
+          name: 'qr-code.png',
+        ),
+      ],
+      text: 'My QR Code',
+      subject: 'QR Code',
+    );
+  } catch (e) {
+    _message('Could not share the QR code. Please try again.');
+  } finally {
+    if (mounted) {
+      setState(() => _busy = false);
     }
   }
+}
+
 
   void _message(String text) {
     if (!mounted) return;
@@ -194,15 +265,22 @@ class _QrGeneratorPageState extends State<QrGeneratorPage> {
                       padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFE7EDF5))),
                       child: QrImageView(
-                        key: ValueKey(qrData),
-                        data: qrData,
-                        version: QrVersions.auto,
-                        size: 220,
-                        gapless: true,
-                        backgroundColor: Colors.white,
-                        eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: Color(0xFF12233F)),
-                        dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: Color(0xFF12233F)),
-                      ),
+  key: ValueKey(qrData),
+  data: qrData,
+  version: QrVersions.auto,
+  errorCorrectionLevel: QrErrorCorrectLevel.Q,
+  size: 220,
+  gapless: true,
+  backgroundColor: Colors.white,
+  eyeStyle: const QrEyeStyle(
+    eyeShape: QrEyeShape.square,
+    color: Colors.black,
+  ),
+  dataModuleStyle: const QrDataModuleStyle(
+    dataModuleShape: QrDataModuleShape.square,
+    color: Colors.black,
+  ),
+),
                     ),
                     const SizedBox(height: 12),
                     Text(qrData, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13)),
@@ -256,7 +334,7 @@ class _CardSection extends StatelessWidget {
         color: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: const BorderSide(color: Color(0xFFE9EEF5))),
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(34),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
